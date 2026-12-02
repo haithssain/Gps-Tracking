@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand-primary: #62d8b7;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #f3f6fa;
+  color: #122033;
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+input:not([type="color"]) {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #dfe5ee;
+  border-radius: 0.75rem;
+  background: white;
+  padding: 0.65rem 0.8rem;
+  color: #122033;
+  outline: none;
+}
+
+input:not([type="color"]):focus {
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-primary) 20%, transparent);
+}
+
+input::placeholder {
+  color: #9aa7b8;
+}
+
+.maplibregl-map {
+  font: inherit;
+}
+
+.vehicle-marker {
+  position: relative;
+  display: block;
+  width: 34px;
+  height: 34px;
+  border: 3px solid white;
+  border-radius: 50% 50% 50% 8px;
+  background: var(--brand-primary);
+  box-shadow: 0 4px 12px #0f20364a;
+  transform: rotate(-45deg);
+}
+
+.vehicle-marker::after {
+  position: absolute;
+  inset: 9px;
+  border-radius: 50%;
+  background: #102033;
+  content: "";
+}
+
+.maplibregl-ctrl-group {
+  overflow: hidden;
+  border-radius: 12px !important;
+  box-shadow: 0 4px 14px #10203320 !important;
+}

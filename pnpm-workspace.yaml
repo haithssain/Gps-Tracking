@@ -1,0 +1,10 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  esbuild: true
+  msgpackr-extract: true
+overrides:
+  esbuild: 0.25.12
+  postcss: 8.5.34
+  ws: 8.23.0

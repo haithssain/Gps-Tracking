@@ -1,0 +1,20 @@
+{
+  "name": "gps-tracking-platform",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@12.25.1",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "db:generate": "pnpm --filter @gps-tracking/database generate",
+    "db:migrate": "pnpm --filter @gps-tracking/database migrate"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.13",
+    "typescript": "^5.9.3"
+  }
+}

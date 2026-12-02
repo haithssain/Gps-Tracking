@@ -1,0 +1,52 @@
+services:
+  db:
+    image: timescale/timescaledb-ha:pg16
+    environment:
+      POSTGRES_DB: gps_tracking
+      POSTGRES_USER: gps_admin
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-local-admin-password}
+      GPS_APP_PASSWORD: ${GPS_APP_PASSWORD:-gps_local_password}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - gps_data:/home/postgres/pgdata/data
+      - ../packages/database/docker/create-app-role.sh:/docker-entrypoint-initdb.d/001-create-app-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gps_admin -d gps_tracking"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["sh", "-c", "redis-server --appendonly yes --requirepass \"$${REDIS_PASSWORD}\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-local-redis-password}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  traccar:
+    image: traccar/traccar:latest
+    environment:
+      CONFIG_USE_ENVIRONMENT_VARIABLES: "true"
+      FORWARD_HEADER: "Authorization: Bearer ${TRACCAR_FORWARD_TOKEN:-local-dev-traccar-forward-token-change-this}"
+      EVENT_FORWARD_HEADER: "Authorization: Bearer ${TRACCAR_FORWARD_TOKEN:-local-dev-traccar-forward-token-change-this}"
+    extra_hosts:
+      - "docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8082:8082"
+      - "5000-5150:5000-5150/tcp"
+      - "5000-5150:5000-5150/udp"
+    volumes:
+      - traccar_data:/opt/traccar/data
+      - ./traccar/traccar.xml:/opt/traccar/conf/traccar.xml:ro
+
+volumes:
+  gps_data:
+  redis_data:
+  traccar_data:
