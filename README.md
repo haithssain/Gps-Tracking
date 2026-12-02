@@ -6,17 +6,23 @@ MapLibre GL.
 
 ## Local development
 
-Requirements: Node.js 20.19+, pnpm 12, and Docker Compose.
+Requirements: Docker Engine with Compose v2. Node.js 20.19+ and pnpm 12 are
+only needed when developing outside Docker.
 
 1. Copy `.env.example` to `.env`. Replace every local-only secret before using
    this stack outside a developer machine.
-2. Start PostgreSQL, Redis, and Traccar:
+2. Build and start the complete stack in Docker:
 
    ```powershell
-   docker compose --env-file .env -f infra/docker-compose.yml up -d
+   docker compose --env-file .env -f infra/docker-compose.yml --profile tools run --build --rm db-migrate
+   docker compose --env-file .env -f infra/docker-compose.yml up --build -d
    ```
 
-3. Install packages and apply migrations:
+   The compose stack includes PostgreSQL/TimescaleDB, Redis, Traccar, the API,
+   and the Next.js web app. Open the dashboard at `http://localhost:3001`;
+   Traccar's local administration UI is available at `http://localhost:8082`.
+
+3. For development outside Docker, install packages and apply migrations:
 
    ```powershell
    pnpm install
@@ -29,9 +35,8 @@ Requirements: Node.js 20.19+, pnpm 12, and Docker Compose.
    pnpm dev
    ```
 
-The API listens on port 3000 and the Next.js application on port 3001. Traccar's
-local administration UI is available on port 8082; GPS protocol ports
-5000–5150 are published for device testing.
+With `pnpm dev`, the API listens on port 3000 and the Next.js application on
+port 3001. GPS protocol ports 5000–5150 are published for device testing.
 
 ## Device provisioning and ingestion
 
@@ -85,10 +90,9 @@ tile provider and usage plan appropriate for production traffic.
 - `pnpm db:generate` — generate a Drizzle migration from schema changes
 - `pnpm db:migrate` — apply migrations with the admin connection
 
-Migrations include PostGIS/TimescaleDB-specific hypertable, compression,
-RLS, grants, and narrowly-scoped SQL functions in addition to generated Drizzle
-DDL. Review generated migrations and preserve these policies when changing the
-schema.
+Migrations include PostGIS/TimescaleDB-specific hypertables, RLS, grants, and
+narrowly-scoped SQL functions in addition to generated Drizzle DDL. Review
+generated migrations and preserve these policies when changing the schema.
 
 ## Production checklist
 
@@ -96,8 +100,8 @@ Use managed PostgreSQL/TimescaleDB and Redis with backups, TLS, monitoring,
 and network restrictions. Rotate the example passwords, use a randomly
 generated JWT and Traccar token, configure real Stripe and SIM-provider
 credentials, pin container image digests, and deploy a production map tile
-provider. The included Compose file is for local development and does not
-containerize the API or Next.js app.
+provider. The included Compose stack and Dockerfiles are for local development;
+harden and adapt them to the target environment before production deployment.
 
 ## Architecture technique détaillée
 
@@ -208,9 +212,11 @@ erDiagram
 **Événements de géozone :** `ENTER`, `EXIT`.
 
 Les positions sont stockées dans une hypertable TimescaleDB partitionnée par
-tranches d’un jour, avec compression configurée après sept jours et segmentée
-par appareil. Les géozones sont de type `GEOGRAPHY(Polygon, 4326)` avec index
-GiST. La détection utilise PostGIS `ST_Covers`.
+tranches d’un jour. La RLS native est conservée sur cette table; la compression
+columnstore TimescaleDB est désactivée, car elle est incompatible avec la RLS
+dans la version testée (2.32.2). Les géozones sont de type
+`GEOGRAPHY(Polygon, 4326)` avec index GiST. La détection utilise PostGIS
+`ST_Covers`.
 
 ### Pipeline d’ingestion GPS
 

@@ -4,7 +4,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { compare, hash } from 'bcryptjs';
+import bcrypt from 'bcryptjs';
 import { DatabaseService } from '../database/database.service.js';
 import type { AuthenticatedUser } from '../common/auth.types.js';
 import { issueAccessToken } from '../common/jwt.js';
@@ -31,7 +31,7 @@ export class AuthService {
     const resellerId = randomUUID();
     const organizationId = randomUUID();
     const userId = randomUUID();
-    const passwordHash = await hash(input.password, 12);
+    const passwordHash = await bcrypt.hash(input.password, 12);
 
     try {
       await this.database.withTenant(resellerId, async (client) => {
@@ -82,7 +82,7 @@ export class AuthService {
       return result.rows[0];
     });
 
-    if (!account || !(await compare(input.password, account.password_hash))) {
+    if (!account || !(await bcrypt.compare(input.password, account.password_hash))) {
       throw new UnauthorizedException('Invalid email, reseller or password');
     }
 

@@ -138,11 +138,6 @@ SELECT create_hypertable(
 	chunk_time_interval => INTERVAL '1 day',
 	if_not_exists => TRUE
 );--> statement-breakpoint
-ALTER TABLE positions SET (
-	timescaledb.compress,
-	timescaledb.compress_segmentby = 'device_id'
-);--> statement-breakpoint
-SELECT add_compression_policy('positions', INTERVAL '7 days', if_not_exists => TRUE);--> statement-breakpoint
 ALTER TABLE resellers ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE organizations ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;--> statement-breakpoint

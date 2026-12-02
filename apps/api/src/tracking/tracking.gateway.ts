@@ -12,7 +12,7 @@ import {
 } from '@nestjs/websockets';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { Redis } from 'ioredis';
-import type { Server, Socket } from 'socket.io';
+import type { Namespace, Socket } from 'socket.io';
 import { z } from 'zod';
 import type { AuthenticatedUser } from '../common/auth.types.js';
 import { verifyAccessToken } from '../common/jwt.js';
@@ -45,13 +45,13 @@ interface TrackingSocket extends Socket {
 })
 export class TrackingGateway
   implements
-    OnGatewayInit<Server>,
+    OnGatewayInit<Namespace>,
     OnGatewayConnection<TrackingSocket>,
     OnGatewayDisconnect<TrackingSocket>,
     OnModuleDestroy
 {
   @WebSocketServer()
-  private server!: Server;
+  private server!: Namespace;
 
   private readonly logger = new Logger(TrackingGateway.name);
   private publisher: Redis | null = null;
@@ -60,7 +60,7 @@ export class TrackingGateway
 
   constructor(private readonly redis: RedisService) {}
 
-  async afterInit(server: Server): Promise<void> {
+  async afterInit(server: Namespace): Promise<void> {
     this.publisher = this.redis.createDuplicateClient();
     this.adapterSubscriber = this.redis.createDuplicateClient();
     this.eventSubscriber = this.redis.createDuplicateClient();
@@ -70,7 +70,7 @@ export class TrackingGateway
       this.adapterSubscriber.ping(),
       this.eventSubscriber.ping(),
     ]);
-    server.adapter(createAdapter(this.publisher, this.adapterSubscriber));
+    server.server.adapter(createAdapter(this.publisher, this.adapterSubscriber));
 
     this.eventSubscriber.on('pmessage', (_pattern, channel, message) => {
       this.forwardRedisEvent(channel, message);

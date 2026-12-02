@@ -1,5 +1,5 @@
 import { UnauthorizedException } from '@nestjs/common';
-import { sign, verify } from 'jsonwebtoken';
+import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import type { AuthenticatedUser } from './auth.types.js';
 
@@ -21,7 +21,7 @@ function getJwtSecret(): string {
 }
 
 export function issueAccessToken(user: AuthenticatedUser): string {
-  return sign(user, getJwtSecret(), {
+  return jwt.sign(user, getJwtSecret(), {
     algorithm: 'HS256',
     audience: jwtAudience,
     expiresIn: '1h',
@@ -33,7 +33,7 @@ export function verifyAccessToken(token: string): AuthenticatedUser {
   const secret = getJwtSecret();
   let claims: string | Record<string, unknown>;
   try {
-    claims = verify(token, secret, {
+    claims = jwt.verify(token, secret, {
       algorithms: ['HS256'],
       audience: jwtAudience,
       issuer: jwtIssuer,
