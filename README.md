@@ -98,3 +98,207 @@ generated JWT and Traccar token, configure real Stripe and SIM-provider
 credentials, pin container image digests, and deploy a production map tile
 provider. The included Compose file is for local development and does not
 containerize the API or Next.js app.
+
+## Architecture technique détaillée
+
+### Applications et responsabilités
+
+| Composant | Responsabilités principales |
+| --- | --- |
+| `apps/web` — Next.js App Router | Connexion, tableau de flotte, carte MapLibre, dessin des géozones, gestion de marque blanche et parcours de facturation. Le middleware résout le domaine avant de transmettre les variables de marque à l’application. |
+| `apps/api` — NestJS | API REST, JWT/RBAC, ingestion Traccar, traitements BullMQ, requêtes tenant-aware, Socket.IO, Stripe Connect, cycle de vie SIM et résolution de marque. |
+| `packages/database` | Schéma Drizzle, migrations PostgreSQL, fonctions SQL ciblées, Row-Level Security, index spatiaux et configuration TimescaleDB. |
+| `packages/shared-types` | Types et schémas Zod réutilisés pour valider les positions et les contrats échangés entre les applications. |
+| `infra/` | Docker Compose de développement pour PostgreSQL/TimescaleDB, Redis et Traccar headless. L’API et l’application web sont lancées ou déployées séparément. |
+
+### Architecture logique
+
+```mermaid
+flowchart LR
+  GPS[Terminaux GPS] -->|Protocoles matériels| TR[Traccar]
+  TR -->|POST JSON authentifié| ING[API NestJS<br/>Ingestion]
+  WEB[Next.js<br/>Dashboard + MapLibre] <-->|REST + Socket.IO| API[API NestJS]
+  ING -->|Jobs GPS| Q[BullMQ]
+  ING -->|Cache dernière position<br/>Pub/Sub tenant-scoped| REDIS[(Redis)]
+  Q --> WORKER[PositionProcessor]
+  WORKER -->|Transaction avec contexte tenant| DB[(PostgreSQL 16<br/>PostGIS + TimescaleDB)]
+  WORKER -->|Alertes et positions| REDIS
+  REDIS -->|Événements d'organisation| WS[TrackingGateway<br/>Socket.IO + Redis Adapter]
+  WS --> WEB
+  STRIPE[Stripe Connect] -->|Webhooks signés| BILL[API Billing]
+  BILL --> SIM[Fournisseur SIM]
+  BILL --> DB
+  BRAND[Middleware de domaine] -->|Résolution de marque| API
+```
+
+### Hiérarchie des tenants et objets
+
+Un reseller porte la marque blanche et la configuration Stripe Connect. Chaque
+organisation représente une flotte cliente; les utilisateurs, appareils,
+actifs et géozones sont rattachés au périmètre de cette organisation.
+
+```mermaid
+erDiagram
+  RESELLER ||--o{ ORGANIZATION : "gère"
+  RESELLER ||--o{ USER : "porte"
+  ORGANIZATION ||--o{ USER : "autorise"
+  ORGANIZATION o|--o{ DEVICE : "attribue"
+  ORGANIZATION ||--o{ ASSET : "regroupe"
+  ORGANIZATION ||--o{ GEOFENCE : "définit"
+  DEVICE o|--o| ASSET : "peut équiper"
+  DEVICE ||--o{ POSITION : "émet"
+  DEVICE ||--o{ DEVICE_EVENT : "génère"
+  DEVICE ||--o{ GEOFENCE_EVENT : "traverse"
+  GEOFENCE ||--o{ GEOFENCE_EVENT : "déclenche"
+
+  RESELLER {
+    uuid id
+    string company_name
+    string custom_domain
+    json branding_config
+    string stripe_connect_account_id
+  }
+  ORGANIZATION {
+    uuid id
+    uuid reseller_id
+    string billing_email
+    enum subscription_status
+  }
+  USER {
+    uuid id
+    uuid reseller_id
+    uuid organization_id
+    enum role
+  }
+  DEVICE {
+    uuid id
+    uuid reseller_id
+    uuid organization_id
+    string imei
+    string iccid
+    enum sim_status
+    geography last_location
+  }
+  ASSET {
+    uuid id
+    uuid organization_id
+    uuid device_id
+    enum asset_type
+  }
+  GEOFENCE {
+    uuid id
+    uuid organization_id
+    geography polygon
+  }
+  POSITION {
+    timestamptz time
+    uuid device_id
+    geography location
+    float speed_kmh
+    json raw_attributes
+  }
+```
+
+**Rôles utilisateur :** `ADMIN`, `MANAGER`, `VIEWER`.
+
+**Types d’actifs :** `VEHICLE`, `TRAILER`, `EBIKE`, `EQUIPMENT`, `PERSON`.
+
+**États SIM :** `INVENTORY`, `ACTIVE`, `SUSPENDED`.
+
+**Événements de géozone :** `ENTER`, `EXIT`.
+
+Les positions sont stockées dans une hypertable TimescaleDB partitionnée par
+tranches d’un jour, avec compression configurée après sept jours et segmentée
+par appareil. Les géozones sont de type `GEOGRAPHY(Polygon, 4326)` avec index
+GiST. La détection utilise PostGIS `ST_Covers`.
+
+### Pipeline d’ingestion GPS
+
+```mermaid
+sequenceDiagram
+  participant D as Appareil GPS
+  participant T as Traccar
+  participant I as API Ingestion
+  participant R as Redis
+  participant Q as BullMQ
+  participant W as PositionProcessor
+  participant DB as PostgreSQL/PostGIS
+  participant S as Socket.IO
+
+  D->>T: Position ou événement protocolaire
+  T->>I: POST /api/v1/ingestion/traccar + Bearer
+  I->>I: Vérifie le token et valide le payload avec Zod
+  I->>DB: Résout le device Traccar et son tenant
+  I->>I: Refuse les devices inconnus ou les SIM non actives
+  I->>Q: Enfile un job déterministe par appareil
+  I->>R: Met en cache la dernière position et publie position.received
+  Q->>W: Traite le batch
+  W->>R: Prend un verrou par appareil
+  W->>DB: Transaction tenant-aware, positions et événements
+  W->>DB: Met à jour l’état du device et calcule les transitions ST_Covers
+  W->>R: Publie position.updated et geofence.alert
+  R->>S: Diffuse vers la room de l’organisation
+```
+
+Les positions sont normalisées (vitesse en km/h), écrites par lots et
+dédupliquées sur la clé `(time, device_id)`. Le worker compare les horodatages
+avant de remplacer le dernier état du device. Les transitions de géozone sont
+persistées avant leur publication.
+
+### Authentification, isolation et temps réel
+
+1. L’API authentifie les requêtes avec un JWT et applique les rôles requis sur
+   les routes.
+2. `DatabaseService.withTenant()` ouvre une transaction et définit localement
+   `app.current_reseller_id` et `app.current_organization_id`.
+3. Les policies PostgreSQL RLS filtrent les lignes selon le reseller courant;
+   les positions sont isolées à travers leur appareil propriétaire.
+4. Les sockets valident le JWT au handshake et rejoignent uniquement la room
+   `organization:{organizationId}`. L’adapter Redis permet de partager ces
+   rooms entre plusieurs instances API.
+
+Événements temps réel principaux : `position.received`,
+`position.updated` et `geofence.alert`. Les appels de résolution Traccar,
+Stripe et de marque publique exposent des fonctions SQL étroitement limitées
+aux données nécessaires aux intégrations.
+
+### Abonnement Stripe et cycle de vie SIM
+
+```mermaid
+flowchart LR
+  CHECKOUT[Checkout organisation] --> STRIPE[Stripe Connect]
+  STRIPE -->|Webhook signé| API[API Billing]
+  API -->|Résout le Stripe customer| ORG[(Organisation)]
+  API -->|invoice.paid| ACTIVE[Abonnement ACTIVE<br/>SIM ACTIVE]
+  API -->|payment_failed / deleted| SUSPENDED[PAST_DUE ou CANCELED<br/>SIM SUSPENDED]
+  ACTIVE --> PROVIDER[SimProviderService]
+  SUSPENDED --> PROVIDER
+  PROVIDER --> ICCID[API du fournisseur SIM<br/>activation / suspension ICCID]
+```
+
+Le webhook vérifie la signature Stripe et valide les champs utiles avant la
+mise à jour. L’adaptateur SIM envoie une clé `Idempotency-Key` par événement
+et action appareil. Une indisponibilité du fournisseur renvoie une erreur afin
+que Stripe puisse réessayer; seuls les appareils avec ICCID sont concernés.
+
+### Frontend et résolution de marque
+
+Le middleware Next.js lit l’en-tête `Host`, demande à l’API la configuration
+publique du reseller et transmet l’identifiant, le nom, le logo et la couleur
+au fournisseur de marque côté interface. Le dashboard utilise les routes REST
+pour charger les appareils, actifs et géozones; Socket.IO applique les
+positions et alertes en direct. MapLibre affiche les appareils et polygones,
+et les outils de dessin sont réservés aux rôles autorisés.
+
+### Frontière de déploiement et validation
+
+Le Docker Compose fourni est destiné au développement local : il démarre
+PostgreSQL/TimescaleDB, Redis et Traccar, mais ne conteneurise pas NestJS ni
+Next.js. En production, utiliser des services managés ou correctement
+exploités, TLS, sauvegardes, monitoring, secrets rotatifs, images épinglées et
+un fournisseur de tuiles adapté au trafic.
+
+Le build workspace, les contrôles TypeScript, les tests ciblés de normalisation
+API et l’audit des dépendances ont été exécutés. Les migrations, Redis,
+Traccar, Stripe et le fournisseur SIM nécessitent encore une validation
+d’intégration avec leurs services réels.
