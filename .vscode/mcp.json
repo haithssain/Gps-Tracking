@@ -2,7 +2,10 @@
   "servers": {
     "github-copilot-spaces": {
       "type": "http",
-      "url": "https://api.githubcopilot.com/mcp/x/copilot_spaces"
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": {
+        "X-MCP-Toolsets": "copilot_spaces"
+      }
     }
   }
 }
